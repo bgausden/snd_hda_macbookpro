@@ -912,6 +912,71 @@ static int cs_8409_capture_pcm_prepare(struct hda_pcm_stream *hinfo,
 
 
 // another copied routine as this is local to hda_jack.c
+// Some 7.3 kernels changed jacktbl from snd_array to a linked list (jacktbl/jacktbl_last/jacktbl_used).
+// This happened within the 7.3 series (Ubuntu 7.3.0-15 is still an array, 7.3.0-23 is a list) so the
+// version code can not be used - the Makefile checks the target kernel's hda_codec.h and sets this define.
+#ifdef CS8409_JACKTBL_IS_LIST
+static struct hda_jack_tbl *
+cs8409_any_jack_tbl_get_from_nid(struct hda_codec *codec, hda_nid_t nid)
+{
+        struct hda_jack_tbl *jack;
+
+        if (!nid)
+                return NULL;
+        for (jack = codec->jacktbl; jack; jack = jack->next)
+                if (jack->nid == nid)
+                        return jack;
+        return NULL;
+}
+
+// another copied routine as this is local to hda_jack.c
+static struct hda_jack_tbl *
+cs_8409_hda_jack_tbl_new(struct hda_codec *codec, hda_nid_t nid, int dev_id)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+        struct hda_jack_tbl *jack = snd_hda_jack_tbl_get_mst(codec, nid, dev_id);
+#else
+        struct hda_jack_tbl *jack = snd_hda_jack_tbl_get(codec, nid);
+#endif
+        struct hda_jack_tbl *existing_nid_jack = cs8409_any_jack_tbl_get_from_nid(codec, nid);
+
+        WARN_ON(dev_id != 0 && !codec->dp_mst);
+
+        if (jack)
+                return jack;
+        jack = kzalloc(sizeof(*jack), GFP_KERNEL);
+        if (!jack)
+                return NULL;
+        jack->nid = nid;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+        jack->dev_id = dev_id;
+#endif
+        jack->jack_dirty = 1;
+        if (!codec->jacktbl)
+                codec->jacktbl = jack;
+        else
+                codec->jacktbl_last->next = jack;
+        codec->jacktbl_last = jack;
+        codec->jacktbl_used++;
+        if (existing_nid_jack) {
+                jack->tag = existing_nid_jack->tag;
+
+                /*
+                 * Copy jack_detect from existing_nid_jack to avoid
+                 * snd_hda_jack_detect_enable_callback_mst() making multiple
+                 * SET_UNSOLICITED_ENABLE calls on the same pin.
+                 */
+                jack->jack_detect = existing_nid_jack->jack_detect;
+        } else {
+                jack->tag = codec->jacktbl_used;
+        }
+        //// use this to prevent AC_VERB_GET_PIN_SENSE (f09) verbs being sent - not seen in OSX logs
+        // well it does but it also makes the jack seem permanently connected
+        // now going with Dell style fixup
+        //jack->phantom_jack = 1;
+        return jack;
+}
+#else
 static struct hda_jack_tbl *
 cs8409_any_jack_tbl_get_from_nid(struct hda_codec *codec, hda_nid_t nid)
 {
@@ -967,6 +1032,7 @@ cs_8409_hda_jack_tbl_new(struct hda_codec *codec, hda_nid_t nid, int dev_id)
         //jack->phantom_jack = 1;
         return jack;
 }
+#endif
 
 // another copied routine as this is local to hda_jack.c
 static struct hda_jack_callback *
@@ -989,6 +1055,17 @@ cs_8409_find_callback_from_list(struct hda_jack_tbl *jack,
 // quick debug callback list function
 void cs_8409_dump_callback(struct hda_codec *codec)
 {
+#ifdef CS8409_JACKTBL_IS_LIST
+        struct hda_jack_tbl *jack;
+        int i = 0;
+        struct hda_jack_callback *cb;
+
+        for (jack = codec->jacktbl; jack; jack = jack->next, i++) {
+                for (cb = jack->callback; cb; cb = cb->next) {
+		        printk("snd_hda_intel: cs_8409_dump_callback jack num %d nid 0x%02x tag 0x%08x func %pF\n",i,jack->nid,jack->tag,cb->func);
+                }
+        }
+#else
         struct hda_jack_tbl *jack = codec->jacktbl.list;
         int i;
         struct hda_jack_callback *cb;
@@ -998,6 +1075,7 @@ void cs_8409_dump_callback(struct hda_codec *codec)
 		        printk("snd_hda_intel: cs_8409_dump_callback jack num %d nid 0x%02x tag 0x%08x func %pF\n",i,jack->nid,jack->tag,cb->func);
                 }
         }
+#endif
 
         return;
 }

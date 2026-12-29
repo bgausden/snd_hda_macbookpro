@@ -210,6 +210,18 @@ else
 fi
 
 
+# the kernel source package may be newer than the kernel being built for (Ubuntu only keeps the latest)
+# if the target kernel still has jacktbl as a snd_array then struct hda_jack_tbl must not have the
+# linked list next member - otherwise its size is wrong and the module steps through the array incorrectly
+for hda_codec_h in /lib/modules/${UNAME}/build/include/sound/hda_codec.h /lib/modules/${UNAME}/source/include/sound/hda_codec.h; do
+	if [ -e $hda_codec_h ]; then
+		if grep -qE 'struct snd_array[[:space:]]+jacktbl;' $hda_codec_h; then
+			sed -i '/^struct hda_jack_tbl {/,/^};/{/struct hda_jack_tbl \*next;/d}' $hda_dir/common/hda_jack.h
+		fi
+		break
+	fi
+done
+
 mv $hda_dir/Makefile $hda_dir/Makefile.orig
 mv $hda_dir/common/Makefile $hda_dir/common//Makefile.orig
 mv $hda_dir/codecs/Makefile $hda_dir/codecs//Makefile.orig

@@ -14,8 +14,17 @@ endif
 
 KERNELBUILD := $(KERNELDIR)/build
 
+# codec->jacktbl changed from a snd_array to a linked list part way through the 7.3 series
+# so check the headers of the kernel being built for rather than the kernel version
+HDA_CODEC_H := $(firstword $(wildcard $(KERNELBUILD)/include/sound/hda_codec.h $(KERNELDIR)/source/include/sound/hda_codec.h))
+ifneq ($(HDA_CODEC_H),)
+ifneq ($(shell grep -E 'struct hda_jack_tbl[[:space:]]*\*[[:space:]]*jacktbl' $(HDA_CODEC_H)),)
+	JACKTBL_CFLAGS := " -DCS8409_JACKTBL_IS_LIST=1"
+endif
+endif
+
 all:
-	make -C $(KERNELBUILD) CFLAGS_MODULE=$(KBUILD_EXTRA_CFLAGS) M=$(shell pwd)/build/hda modules
+	make -C $(KERNELBUILD) CFLAGS_MODULE=$(KBUILD_EXTRA_CFLAGS)$(JACKTBL_CFLAGS) M=$(shell pwd)/build/hda modules
 
 clean:
 	make -C $(KERNELBUILD) M=$(shell pwd)/build/hda clean
